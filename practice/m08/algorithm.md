@@ -1,88 +1,30 @@
-\# Модуль 8. Восстановление алгоритма
+# Модуль 8. Восстановление алгоритма
 
+**Сценарий:** Возврат книги библиотекарем.
+**Исходный SHA:** [вставь свой SHA, который покажет команда ниже]
 
+## Путь запроса
 
-\*\*Сценарий:\*\* Возврат книги библиотекарем.
-
-
-
-\## Путь запроса
-
-
-
-| Звено | Файл и строка | Что происходит |
-
+| Звено | Файл | Переменные и данные |
 | :--- | :--- | :--- |
+| Интерфейс | `templates/librarian.php` | Кнопка `return-btn`, атрибут `data-loan-id` (ID выдачи). |
+| JS-обработчик | `public/assets/js/librarian.js` | Вызов `api()`, передача `loan_id`. |
+| API | `public/api.php` | `case 'loan.return'`, вызов `$loanService->returnBook($loanId)`. |
+| Бизнес-логика | `src/LoanService.php` | Метод `returnBook($loanId)`: проверки `if (!$loan)`, `if ($loan['returned_at'])`, расчет `$daysLate` и `$fine`. |
 
-| Интерфейс | templates/librarian.php | Кнопка «Принять» с классом return-btn и data-loan-id. |
+## Псевдокод алгоритма returnBook()
 
-| JS-обработчик | public/assets/js/librarian.js | Перехват клика, подтверждение, отправка запроса. |
+1. Читаем выдачу: `$loan = SELECT * FROM loans WHERE id = $loanId`
+2. Если выдачи нет: `return ['ok' => false, 'message' => 'Выдача не найдена']`
+3. Если `$loan['returned_at']` не пустой: `return ['ok' => false, 'message' => 'Книга уже возвращена']`
+4. `$fine = 0;`
+5. Если `today > $loan['due_at']` И `$user['category'] == 'student'`:
+   - `$daysLate = разница в днях`
+   - `$fine = $daysLate * 15`
+6. `UPDATE loans SET returned_at = now, fine = $fine WHERE id = $loanId`
+7. `UPDATE copies SET status = 'available' WHERE id = $loan['copy_id']`
+8. `return ['ok' => true, 'message' => 'Книга возвращена', 'fine' => $fine]`
 
-| API-модуль | public/assets/js/api.js | Формирование POST-запроса с action=loan.return и loan\_id. |
-
-| Сервер | public/api.php | Проверка роли, вызов LoanService. |
-
-| Бизнес-логика | src/LoanService.php | Метод returnBook() — проверка, расчет штрафа, запись в БД. |
-
-
-
-\## Псевдокод
-
-
-
-Функция returnBook(loanId):
-
-&#x20;   Прочитать выдачу из БД
-
-&#x20;   Если выдача не найдена: Вернуть ошибку
-
-&#x20;   Если returned\_at заполнено: Вернуть ошибку
-
-&#x20;   Если today > due\_at И category == 'student':
-
-&#x20;       fine = late\_days \* 15
-
-&#x20;   Иначе: fine = 0
-
-&#x20;   UPDATE loans, copies
-
-&#x20;   Вернуть {ok: true, fine: fine}
-
-
-
-\## Блок-схема (Flowchart)
-
-
-
-```mermaid
-
-flowchart TD
-
-&#x20;   Start(\[Начало]) --> A\[Прочитать выдачу по ID]
-
-&#x20;   A --> B{Выдача найдена?}
-
-&#x20;   B -- Нет --> C\[Вернуть ошибку 404]
-
-&#x20;   B -- Да --> D{Уже возвращена?}
-
-&#x20;   D -- Да --> E\[Вернуть ошибку 400]
-
-&#x20;   D -- Нет --> F{Срок просрочен?}
-
-&#x20;   F -- Да --> G\[Рассчитать штраф]
-
-&#x20;   F -- Нет --> H\[Штраф = 0]
-
-&#x20;   G --> I\[Обновить статус книги и выдачи]
-
-&#x20;   H --> I
-
-&#x20;   I --> J\[Вернуть успех ok=true]
-
-&#x20;   C --> End(\[Конец])
-
-&#x20;   E --> End
-
-&#x20;   J --> End
-
+## Ссылки на диаграммы
+- Блок-схема: `flowchart.png`
+- UML-диаграмма: `sequence.png`
