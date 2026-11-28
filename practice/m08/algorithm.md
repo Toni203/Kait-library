@@ -1,30 +1,53 @@
 # Модуль 8. Восстановление алгоритма
 
+**Исходный SHA:** ec99b29d2b5057b4a86140157d4ae4874b2a5d26
 **Сценарий:** Возврат книги библиотекарем.
-**Исходный SHA:** [вставь свой SHA, который покажет команда ниже]
 
-## Путь запроса
+## 1. Границы сценария
+- **Вход:** Подтвержденное действие библиотекаря (нажатие кнопки «Принять» с `data-loan-id`).
+- **Результат:** Ответ API и видимое состояние строки в интерфейсе.
+- **Внутренняя граница метода `returnBook()`:** начинается с получения `$loanId` и заканчивается возвращаемым массивом либо изменениями в таблицах БД.
 
-| Звено | Файл | Переменные и данные |
+## 2. Ветви алгоритма (Читаем метод сверху вниз)
+
+| Узел | Условие и исходы | Что происходит |
 | :--- | :--- | :--- |
-| Интерфейс | `templates/librarian.php` | Кнопка `return-btn`, атрибут `data-loan-id` (ID выдачи). |
-| JS-обработчик | `public/assets/js/librarian.js` | Вызов `api()`, передача `loan_id`. |
-| API | `public/api.php` | `case 'loan.return'`, вызов `$loanService->returnBook($loanId)`. |
-| Бизнес-логика | `src/LoanService.php` | Метод `returnBook($loanId)`: проверки `if (!$loan)`, `if ($loan['returned_at'])`, расчет `$daysLate` и `$fine`. |
+| **Поиск выдачи** | `$loan = Database::fetchOne(...)`. Если `!$loan` — **ранний выход**: `return ['ok' => false, 'message' => 'Выдача не найдена']`. | Без найденной выдачи дальнейшие шаги не выполняются. |
+| **Уже возвращена** | `if ($loan['returned_at'] !== null)`. Если `true` — **ранний выход**: `return ['ok' => false, 'message' => 'Книга уже возвращена']`. | Проверяется состояние. Последующие записи в БД пропускаются. |
+| **Срок и категория** | `if ($today > $dueDate && $user['category'] === 'student')`. Если `true` — считаем `$daysLate` и `$fine = $daysLate * 15`. Если `false` — `$fine = 0`. | Сравниваются даты. Ставка штрафа жестко задана (15 руб/день). |
+| **Успешный ответ** | Выполняются `UPDATE loans` (пишется `returned_at` и `fine`) и `UPDATE copies` (статус меняется на `available`). | Возвращается `['ok' => true, 'message' => 'Книга возвращена', 'fine' => $fine]`. В интерфейсе строка исчезает из таблицы. |
 
-## Псевдокод алгоритма returnBook()
+## 3. Условие через наблюдаемые данные
+Ветвь штрафа требует, чтобы текущая дата была строго позже `due_at` и категория читателя была `student`. 
+Равенство дат — это отдельная граничная проверка (в этом случае штраф равен 0, так как в коде используется строгое неравенство `>`).
 
-1. Читаем выдачу: `$loan = SELECT * FROM loans WHERE id = $loanId`
-2. Если выдачи нет: `return ['ok' => false, 'message' => 'Выдача не найдена']`
-3. Если `$loan['returned_at']` не пустой: `return ['ok' => false, 'message' => 'Книга уже возвращена']`
-4. `$fine = 0;`
-5. Если `today > $loan['due_at']` И `$user['category'] == 'student'`:
-   - `$daysLate = разница в днях`
-   - `$fine = $daysLate * 15`
-6. `UPDATE loans SET returned_at = now, fine = $fine WHERE id = $loanId`
-7. `UPDATE copies SET status = 'available' WHERE id = $loan['copy_id']`
-8. `return ['ok' => true, 'message' => 'Книга возвращена', 'fine' => $fine]`
+Место записи условия: `src/LoanService.php` (строка с `if ($today > $dueDate && $user['category'] === 'student')`).
 
-## Ссылки на диаграммы
-- Блок-схема: `flowchart.png`
-- UML-диаграмма: `sequence.png`
+## 4. Псевдокод
+
+```text
+Функция returnBook(loanId):
+    // 1. Чтение выдачи
+    $loan = SELECT * FROM loans WHERE id = loanId
+    
+    // 2. Ранние выходы
+    Если $loan пустой:
+        Вернуть {ok: false, message: "Выдача не найдена"}
+    Если $loan['returned_at'] не NULL:
+        Вернуть {ok: false, message: "Книга уже возвращена"}
+
+    // 3. Расчет штрафа
+    $today = текущая дата
+    $dueDate = дата из $loan['due_at']
+    $fine = 0
+
+    Если $today > $dueDate И $user['category'] == 'student':
+        $daysLate = число полных суток
+        $fine = $daysLate * 15
+
+    // 4. Запись результата
+    UPDATE loans SET returned_at = NOW(), fine = $fine WHERE id = loanId
+    UPDATE copies SET status = "available" WHERE id = $loan['copy_id']
+
+    // 5. Условия отображения сообщения
+    Вернуть {ok: true, message: "Книга возвращена", fine: $fine}
