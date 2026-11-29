@@ -1,321 +1,88 @@
 <?php
 
-/**
- * Выдача и возврат книг.
- */
 class LoanService
 {
-    /**
-     * Выдать экземпляр книги читателю.
-     * Возвращает ['ok' => bool, 'message' => string, 'due_at' => date, 'warnings' => []]
-     */
-    public static function issue($readerEmail, $inventoryNumber, $librarianId)
-    {
-        $warnings = [];
-
-       practice/m04
-        $reader = self::getReader($readerEmail);
-        if (isset($reader['error'])) {
-            return $reader;
-        }
-
-        $copy = self::getCopy($inventoryNumber);
-        if (isset($copy['error'])) {
-            return $copy;
-        }
-
-        $limitCheck = self::checkLimits($reader);
-        if (isset($limitCheck['error'])) {
-            return $limitCheck;
-        }
-        $warnings = array_merge($warnings, $limitCheck['warnings']);
-
-        $reservationCheck = self::checkReservations($copy['book_id'], $reader['id']);
-        if (isset($reservationCheck['error'])) {
-            return $reservationCheck;
-        }
-        $ownReservation = $reservationCheck['ownReservation'];
-
-        $dueAt = self::calculateDueDate($reader);
-
-        Database::insert(
-            'INSERT INTO loans (copy_id, user_id, librarian_id, issued_at, due_at) VALUES (?, ?, ?, ?, ?)',
-            [$copy['id'], $reader['id'], $librarianId, date('Y-m-d'), $dueAt]
-        );
-        Database::execute("UPDATE copies SET status = 'issued' WHERE id = ?", [$copy['id']]);
-        if ($ownReservation) {
-            Database::execute("UPDATE reservations SET status = 'done' WHERE id = ?", [$ownReservation['id']]);
-        }
-
-        return [
-            'ok' => true,
-            'message' => 'Книга выдана до ' . format_date($dueAt),
-            'due_at' => $dueAt,
-            'warnings' => $warnings,
-        ];
-    }
-
-    private static function getReader($email)
-    {
-        $reader = Database::fetchOne('SELECT * FROM users WHERE email = ?', [$email]);
-        if (!$reader) {
-            return ['error' => true, 'ok' => false, 'message' => 'Читатель не найден'];
-        }
-        if ($reader['is_blocked'] == 1) {
-            return ['error' => true, 'ok' => false, 'message' => 'Читатель заблокирован'];
-        }
-        return $reader;
-    }
-
-    private static function getCopy($inventoryNumber)
-    {
-        $copy = Database::fetchOne('SELECT * FROM copies WHERE inventory_number = ?', [$inventoryNumber]);
-        if (!$copy) {
-            return ['error' => true, 'ok' => false, 'message' => 'Экземпляр не найден'];
-        }
-
-        if ($copy['status'] != 'available') {
-            $msg = 'Экземпляр недоступен';
-            if ($copy['status'] == 'issued') {
-                $msg = 'Экземпляр уже выдан';
-            } elseif ($copy['status'] == 'repair') {
-                $msg = 'Экземпляр на ремонте';
-            } else {
-                $msg = 'Экземпляр списан или утерян';
-            }
-            return ['error' => true, 'ok' => false, 'message' => $msg];
-        }
-        return $copy;
-    }
-
-    private static function checkLimits($reader)
-    {
-        $warnings = [];
-        $active = Database::fetchOne('SELECT COUNT(*) AS cnt FROM loans WHERE user_id = ? AND returned_at IS NULL', [$reader['id']]);
-        $limit = ($reader['category'] == 'student') ? MAX_BOOKS_STUDENT : MAX_BOOKS_TEACHER;
-
-        if ($active['cnt'] > $limit) {
-            return ['error' => true, 'ok' => false, 'message' => 'Превышен лимит книг на руках (' . $limit . ')'];
-        }
-
-        $overdue = Database::fetchOne('SELECT COUNT(*) AS cnt FROM loans WHERE user_id = ? AND returned_at IS NULL AND due_at < ?', [$reader['id'], date('Y-m-d')]);
-        if ($overdue['cnt'] > 0) {
-            if ($reader['category'] == 'student') {
-                return ['error' => true, 'ok' => false, 'message' => 'У читателя есть просроченные книги'];
-
-        $reader = Database::fetchOne('SELECT * FROM users WHERE email = ?', [$readerEmail]);
-        if (!$reader) {
-            return ['ok' => false, 'message' => 'Читатель не найден'];
-        }
-        if ($reader['is_blocked'] == 1) {
-            return ['ok' => false, 'message' => 'Читатель заблокирован'];
-        }
-
-        $copy = Database::fetchOne('SELECT * FROM copies WHERE inventory_number = ?', [$inventoryNumber]);
-        if (!$copy) {
-            return ['ok' => false, 'message' => 'Экземпляр не найден'];
-        }
-        if ($copy['status'] != 'available') {
-            if ($copy['status'] == 'issued') {
-                return ['ok' => false, 'message' => 'Экземпляр уже выдан'];
-            } elseif ($copy['status'] == 'repair') {
-                return ['ok' => false, 'message' => 'Экземпляр на ремонте'];
-            } else {
-                return ['ok' => false, 'message' => 'Экземпляр списан или утерян'];
-            }
-        }
-
-        // лимит книг на руках
-        $active = Database::fetchOne(
-            'SELECT COUNT(*) AS cnt FROM loans WHERE user_id = ? AND returned_at IS NULL',
-            [$reader['id']]
-        );
-        if ($reader['category'] == 'student') {
-            $limit = MAX_BOOKS_STUDENT;
-        } else {
-            $limit = MAX_BOOKS_TEACHER;
-        }
-        if ($active['cnt'] > $limit) {
-            return ['ok' => false, 'message' => 'Превышен лимит книг на руках (' . $limit . ')'];
-        }
-
-        // просроченные книги
-        $overdue = Database::fetchOne(
-            'SELECT COUNT(*) AS cnt FROM loans WHERE user_id = ? AND returned_at IS NULL AND due_at < ?',
-            [$reader['id'], date('Y-m-d')]
-        );
-        if ($overdue['cnt'] > 0) {
-            if ($reader['category'] == 'student') {
-                return ['ok' => false, 'message' => 'У читателя есть просроченные книги'];
-         main
-            } else {
-                $warnings[] = 'У читателя есть просроченные книги (' . $overdue['cnt'] . ')';
-            }
-        }
-     practice/m04
-        return ['warnings' => $warnings];
-    }
-
-    private static function checkReservations($bookId, $readerId)
-    {
-        $reservations = Database::fetchAll("SELECT * FROM reservations WHERE book_id = ? ANDstatus = 'active' ORDER BY created_at", [$bookId]);
-        $ownReservation = null;
-        $othersBefore = 0;
-        foreach ($reservations as $r) {
-            if ($r['user_id'] == $readerId) {
-=======
-
-        // бронирования: свободный экземпляр нельзя выдать, если его ждут другие
-        $reservations = Database::fetchAll(
-            "SELECT * FROM reservations WHERE book_id = ? AND status = 'active' ORDER BY created_at",
-            [$copy['book_id']]
-        );
-        $ownReservation = null;
-        $othersBefore = 0;
-        foreach ($reservations as $r) {
-            if ($r['user_id'] == $reader['id']) {
- main
-                $ownReservation = $r;
-                break;
-            }
-            $othersBefore++;
-        }
-        if ($othersBefore > 0) {
-     practice/m04
-            $available = BookRepository::availableCount($bookId);
-            if ($available <= $othersBefore) {
-                return ['error' => true, 'ok' => false, 'message' => 'Все свободные экземпляры забронированы другими читателями'];
-            }
-        }
-        return ['ownReservation' => $ownReservation];
-    }
-
-    private static function calculateDueDate($reader)
-    {
-
-            $available = BookRepository::availableCount($copy['book_id']);
-            if ($available <= $othersBefore) {
-                return ['ok' => false, 'message' => 'Все свободные экземпляры забронированы другими читателями'];
-            }
-        }
-
-        // срок возврата
-       main
-        if ($reader['category'] == 'student') {
-            $days = LOAN_DAYS_STUDENT;
-            $month = (int)date('n');
-            if ($month >= 6 && $month <= 8) {
-                $days = $days * 2;
-            }
-        } else {
-            $days = LOAN_DAYS_TEACHER;
-        }
-        $due = strtotime('+' . $days . ' days');
-        $weekday = (int)date('w', $due);
-        if ($weekday == 0) {
-            $due = strtotime('+1 day', $due);
-        } elseif ($weekday == 6) {
-            $due = strtotime('+2 days', $due);
-        }
-     practice/m04
-        return date('Y-m-d', $due);
-
-        $dueAt = date('Y-m-d', $due);
-
-        Database::insert(
-            'INSERT INTO loans (copy_id, user_id, librarian_id, issued_at, due_at) VALUES (?, ?, ?, ?, ?)',
-            [$copy['id'], $reader['id'], $librarianId, date('Y-m-d'), $dueAt]
-        );
-        Database::execute("UPDATE copies SET status = 'issued' WHERE id = ?", [$copy['id']]);
-        if ($ownReservation) {
-            Database::execute("UPDATE reservations SET status = 'done' WHERE id = ?", [$ownReservation['id']]);
-        }
-
-        return [
-            'ok' => true,
-            'message' => 'Книга выдана до ' . format_date($dueAt),
-            'due_at' => $dueAt,
-            'warnings' => $warnings,
-        ];
-         main
-    }
-
-    /**
-     * Принять книгу обратно, начислить штраф за просрочку.
-     */
-    public static function returnBook($loanId)
-    {
-        $loan = Database::fetchOne(
-            'SELECT l.*, u.category FROM loans l JOIN users u ON u.id = l.user_id WHERE l.id = ?',
-            [$loanId]
-        );
-        if (!$loan) {
-            return ['ok' => false, 'message' => 'Выдача не найдена'];
-        }
-        if ($loan['returned_at']) {
-            return ['ok' => false, 'message' => 'Книга уже возвращена'];
-        }
-
-        $fine = 0;
-        $today = strtotime(date('Y-m-d'));
-        $due = strtotime($loan['due_at']);
-        if ($today > $due && $loan['category'] == 'student') {
-            $daysLate = floor(($today - $due) / 86400);
-            $fine = $daysLate * FINE_PER_DAY;
-        }
-
-        Database::execute(
-            'UPDATE loans SET returned_at = ?, fine = ? WHERE id = ?',
-            [date('Y-m-d'), $fine, $loanId]
-        );
-        Database::execute("UPDATE copies SET status = 'available' WHERE id = ?", [$loan['copy_id']]);
-
-        $msg = 'Книга принята';
-        if ($fine > 0) {
-            $msg .= '. Штраф: ' . $fine . ' руб.';
-        }
-        return ['ok' => true, 'message' => $msg, 'fine' => $fine];
-    }
-
-    public static function reserve($bookId, $userId)
-    {
-        $exists = Database::fetchOne(
-            "SELECT id FROM reservations WHERE book_id = ? AND user_id = ? AND status = 'active'",
-            [$bookId, $userId]
-        );
-        if ($exists) {
-            return ['ok' => false, 'message' => 'Вы уже забронировали эту книгу'];
-        }
-        Database::insert(
-            "INSERT INTO reservations (book_id, user_id, created_at, status) VALUES (?, ?, ?, 'active')",
-            [$bookId, $userId, date('Y-m-d H:i:s')]
-        );
-        return ['ok' => true, 'message' => 'Книга забронирована'];
-    }
-
     public static function activeLoans()
     {
         return Database::fetchAll(
-            'SELECT l.*, u.full_name, u.email, b.title, c.inventory_number
+            'SELECT l.*, b.title, c.inventory_number, u.full_name, u.email 
              FROM loans l
-             JOIN users u ON u.id = l.user_id
              JOIN copies c ON c.id = l.copy_id
              JOIN books b ON b.id = c.book_id
+             JOIN users u ON u.id = l.user_id
              WHERE l.returned_at IS NULL
-             ORDER BY l.due_at'
+             ORDER BY l.due_at ASC'
         );
     }
 
     public static function userLoans($userId)
     {
         return Database::fetchAll(
-            'SELECT l.*, b.title, b.author, c.inventory_number
+            'SELECT l.*, b.title, c.inventory_number
              FROM loans l
              JOIN copies c ON c.id = l.copy_id
              JOIN books b ON b.id = c.book_id
-             WHERE l.user_id = ?
-             ORDER BY l.issued_at DESC',
+             WHERE l.user_id = ? AND l.returned_at IS NULL
+             ORDER BY l.due_at ASC',
             [$userId]
         );
+    }
+
+    public static function issueBook($copyId, $userId, $dueDate)
+    {
+        $copy = Database::fetchOne('SELECT * FROM copies WHERE id = ?', [$copyId]);
+        if (!$copy || $copy['status'] !== 'available') {
+            return ['ok' => false, 'message' => 'Экземпляр недоступен'];
+        }
+
+        $reader = Database::fetchOne('SELECT * FROM users WHERE id = ?', [$userId]);
+        if (!$reader) {
+            return ['ok' => false, 'message' => 'Читатель не найден'];
+        }
+
+        Database::execute(
+            'INSERT INTO loans (copy_id, user_id, issued_at, due_at) VALUES (?, ?, NOW(), ?)',
+            [$copyId, $userId, $dueDate]
+        );
+        Database::execute('UPDATE copies SET status = "issued" WHERE id = ?', [$copyId]);
+
+        return ['ok' => true, 'message' => 'Книга выдана'];
+    }
+
+    public static function returnBook($loanId)
+    {
+        $loanRecord = Database::fetchOne('SELECT * FROM loans WHERE id = ?', [$loanId]);
+        if (!$loanRecord) {
+            return ['ok' => false, 'message' => 'Выдача не найдена'];
+        }
+        if ($loanRecord['returned_at'] !== null) {
+            return ['ok' => false, 'message' => 'Книга уже возвращена'];
+        }
+
+        $user = Database::fetchOne('SELECT * FROM users WHERE id = ?', [$loanRecord['user_id']]);
+        
+        $fine = self::calculateFine($loanRecord, $user);
+
+        Database::execute(
+            'UPDATE loans SET returned_at = NOW(), fine = ? WHERE id = ?',
+            [$fine, $loanId]
+        );
+        Database::execute('UPDATE copies SET status = "available" WHERE id = ?', [$loanRecord['copy_id']]);
+
+        return ['ok' => true, 'message' => 'Книга возвращена', 'fine' => $fine];
+    }
+
+    private static function calculateFine($loanRecord, $user)
+    {
+        $fine = 0;
+        $today = date('Y-m-d');
+        $dueDate = date('Y-m-d', strtotime($loanRecord['due_at']));
+
+        if ($today > $dueDate && $user['category'] === 'student') {
+            $daysLate = floor((strtotime($today) - strtotime($dueDate)) / 86400);
+            $fine = $daysLate * 15;
+        }
+
+        return $fine;
     }
 }
