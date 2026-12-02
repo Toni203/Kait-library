@@ -2,6 +2,8 @@
 
 class ReportService
 {
+    const FINE_PER_DAY = 15;
+
     /**
      * Список должников: читатели с просроченными книгами и суммой штрафа.
      */
@@ -9,31 +11,37 @@ class ReportService
     {
         $result = [];
         $users = Database::fetchAll("SELECT * FROM users WHERE role = 'reader' ORDER BY full_name");
+        
         foreach ($users as $user) {
+            // ОПТИМИЗАЦИЯ: Один запрос с JOIN вместо отдельных запросов в цикле
             $loans = Database::fetchAll(
-                'SELECT * FROM loans WHERE user_id = ? AND returned_at IS NULL',
+                'SELECT l.*, c.inventory_number, b.title 
+                 FROM loans l
+                 JOIN copies c ON c.id = l.copy_id
+                 JOIN books b ON b.id = c.book_id
+                 WHERE l.user_id = ? AND l.returned_at IS NULL AND l.due_at < NOW()',
                 [$user['id']]
             );
+
             $overdueBooks = [];
             $totalFine = 0;
+
             foreach ($loans as $loan) {
-                if (strtotime($loan['due_at']) < strtotime(date('Y-m-d'))) {
-                    $copy = Database::fetchOne('SELECT * FROM copies WHERE id = ?', [$loan['copy_id']]);
-                    $book = Database::fetchOne('SELECT * FROM books WHERE id = ?', [$copy['book_id']]);
-                    $daysLate = floor((strtotime(date('Y-m-d')) - strtotime($loan['due_at'])) / 86400);
-                    
-                    $fine = self::calculateFine($user['category'], $daysLate);
-                    $totalFine += $fine;
-                    
-                    $overdueBooks[] = [
-                        'title' => $book['title'],
-                        'inventory_number' => $copy['inventory_number'],
-                        'due_at' => $loan['due_at'],
-                        'days_late' => $daysLate,
-                        'fine' => $fine,
-                    ];
-                }
+                $daysLate = floor((strtotime(date('Y-m-d')) - strtotime($loan['due_at'])) / 86400);
+                
+                // ИСПРАВЛЕНИЕ: Используем константу вместо магического числа 15
+                $fine = self::calculateFine($user['category'], $daysLate);
+                $totalFine += $fine;
+
+                $overdueBooks[] = [
+                    'title' => $loan['title'],
+                    'inventory_number' => $loan['inventory_number'],
+                    'due_at' => $loan['due_at'],
+                    'days_late' => $daysLate,
+                    'fine' => $fine,
+                ];
             }
+
             if (count($overdueBooks) > 0) {
                 $result[] = [
                     'user' => $user,
@@ -51,7 +59,7 @@ class ReportService
     private static function calculateFine($userCategory, $daysLate)
     {
         if ($userCategory == 'student') {
-            return $daysLate * 15;
+            return $daysLate * self::FINE_PER_DAY;
         }
         return 0;
     }
