@@ -1,0 +1,15 @@
+﻿name: PP03 PHP checks
+on: [push, pull_request]
+jobs:
+  php-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+      - name: Check PHP syntax
+        run: find . -name "*.php" -not -path "./vendor/*" -print0 | xargs -0 -n1 php -l
+      - name: Check Validator contract
+        run: php practice/m11/validator-smoke.php
